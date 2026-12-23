@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"os"
 
 	"github.com/Scrin/ruuvi-go-gateway/common/logging"
 	"github.com/Scrin/ruuvi-go-gateway/common/version"
@@ -10,25 +12,43 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-func main() {
-	configPath := flag.String("config", "./config.yml", "The path to the configuration")
-	strictConfig := flag.Bool("strict-config", false, "Use strict parsing for the config file; will throw errors for invalid fields")
-	versionFlag := flag.Bool("version", false, "Prints the version and exits")
-	flag.Parse()
+var readConfig = config.ReadConfig
+var setupLogging = logging.Setup
+var printVersion = version.Print
+var runGateway = gateway.Run
 
-	if *versionFlag {
-		version.Print()
-		return
+func run(args []string) error {
+	flags := flag.NewFlagSet("ruuvi-go-gateway", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	configPath := flags.String("config", "./config.yml", "The path to the configuration")
+	strictConfig := flags.Bool("strict-config", false, "Use strict parsing for the config file; will throw errors for invalid fields")
+	versionFlag := flags.Bool("version", false, "Prints the version and exits")
+	if err := flags.Parse(args); err != nil {
+		return err
 	}
 
-	conf, err := config.ReadConfig(*configPath, *strictConfig)
-	logging.Setup(conf.Logging) // logging should be set up with logging config before logging a possible error in the config, weird, I know
+	if *versionFlag {
+		printVersion()
+		return nil
+	}
+
+	conf, err := readConfig(*configPath, *strictConfig)
+	setupLogging(conf.Logging) // logging should be set up with logging config before logging a possible error in the config, weird, I know
 	if err != nil {
-		log.WithError(err).Fatal("Failed to load config")
+		return fmt.Errorf("failed to load config: %w", err)
 	}
 	log.WithFields(log.Fields{
 		"configfile": *configPath,
 	}).Debug("Config loaded")
 
-	gateway.Run(conf)
+	if err := runGateway(conf); err != nil {
+		return err
+	}
+	return nil
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		log.WithError(err).Fatal("Failed to run ruuvi-go-gateway")
+	}
 }

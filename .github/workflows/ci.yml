@@ -4,14 +4,33 @@ on:
   push:
     branches:
       - master
+      - test-coverage-100
+  pull_request:
+    branches:
+      - master
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v2
+      - name: Set up Go
+        uses: actions/setup-go@v2
+        with:
+          go-version: '1.25.0'
+      - name: Test
+        run: make test
+
   docker:
     name: docker
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

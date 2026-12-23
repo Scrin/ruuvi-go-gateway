@@ -15,4 +15,24 @@ systemd-install:
 clean:
 	rm -f ruuvi-go-gateway
 
+test:
+	@set -eu; \
+	coverage_file=$$(mktemp); \
+	trap 'rm -f "$$coverage_file"' EXIT; \
+	go test -race -count=1 ./... -coverprofile="$$coverage_file" -covermode=atomic; \
+	go tool cover -func="$$coverage_file" | awk ' \
+		$$1 == "total:" { \
+			found = 1; \
+			if ($$3 != "100.0%") { \
+				print "Coverage is " $$3 ", want 100.0%"; \
+				exit 1; \
+			} \
+		} \
+		END { \
+			if (!found) { \
+				print "Coverage total not found"; \
+				exit 1; \
+			} \
+		}'
+
 all: build install systemd-install
