@@ -265,6 +265,36 @@ func TestSendHTTPBatchCancellation(t *testing.T) {
 	}
 }
 
+func TestStopHTTPCancelsInFlightRequest(t *testing.T) {
+	requestReceived := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(requestReceived)
+		<-releaseHandler
+	}))
+	defer server.Close()
+	defer close(releaseHandler)
+
+	stop := SetupHTTP(config.HTTP{URL: server.URL, Interval: time.Second}, "gw")
+	select {
+	case <-requestReceived:
+	case <-time.After(2 * time.Second):
+		stop()
+		t.Fatal("HTTP request was not sent")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("stopping HTTP sender waited for the request timeout")
+	}
+}
+
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {

@@ -20,19 +20,21 @@ test:
 	coverage_file=$$(mktemp); \
 	trap 'rm -f "$$coverage_file"' EXIT; \
 	go test -race -count=1 ./... -coverprofile="$$coverage_file" -covermode=atomic; \
-	go tool cover -func="$$coverage_file" | awk ' \
-		$$1 == "total:" { \
+	awk ' \
+		NR == 1 { next } \
+		{ \
 			found = 1; \
-			if ($$3 != "100.0%") { \
-				print "Coverage is " $$3 ", want 100.0%"; \
-				exit 1; \
+			if ($$NF == 0) { \
+				uncovered = 1; \
+				print "Uncovered statements: " $$1 " (" $$(NF - 1) " statements)"; \
 			} \
 		} \
 		END { \
 			if (!found) { \
-				print "Coverage total not found"; \
+				print "Coverage profile is empty"; \
 				exit 1; \
 			} \
-		}'
+			if (uncovered) exit 1; \
+		}' "$$coverage_file"
 
 all: build install systemd-install
