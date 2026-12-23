@@ -33,7 +33,8 @@ func Run(config config.Config) error {
 		useMQTT = true
 	}
 	if config.HTTP != nil && (config.HTTP.Enabled == nil || *config.HTTP.Enabled) {
-		setupHTTP(*config.HTTP, gwMac)
+		stopHTTP := setupHTTP(*config.HTTP, gwMac)
+		defer stopHTTP()
 		useHTTP = true
 	}
 	if !useMQTT && !useHTTP {

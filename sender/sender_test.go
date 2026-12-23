@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,18 +135,22 @@ func TestSetupMQTTConnectError(t *testing.T) {
 }
 
 func TestSetupHTTPAndSend(t *testing.T) {
+	requestReceived := make(chan *http.Request, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		requestReceived <- r
 		w.WriteHeader(http.StatusNoContent)
-		_, _ = io.ReadAll(r.Body)
 	}))
 	defer server.Close()
 
-	SetupHTTP(config.HTTP{
+	stop := SetupHTTP(config.HTTP{
 		URL:      server.URL,
-		Interval: time.Millisecond,
+		Interval: 100 * time.Millisecond,
 		Username: "user",
 		Password: "pass",
 	}, "11:22")
+	defer stop()
 
 	SendHTTP(config.HTTP{}, mockAdvertisement{
 		addr: mockAddr{"aa:bb:cc:dd:ee:ff"},
@@ -159,7 +164,23 @@ func TestSetupHTTPAndSend(t *testing.T) {
 	if !ok || tag.Rssi != -30 {
 		t.Fatalf("unexpected tags: %+v", tags)
 	}
-	time.Sleep(5 * time.Millisecond)
+	select {
+	case req := <-requestReceived:
+		username, password, ok := req.BasicAuth()
+		if req.Method != http.MethodPost || !ok || username != "user" || password != "pass" {
+			t.Fatalf("unexpected request: method=%s auth=%q/%q present=%v", req.Method, username, password, ok)
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), `"gw_mac":"11:22"`) ||
+			!strings.Contains(string(body), `"AA:BB:CC:DD:EE:FF"`) {
+			t.Fatalf("unexpected HTTP payload: %s", body)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("HTTP batch was not sent")
+	}
 }
 
 func TestHTTPErrorPaths(t *testing.T) {
@@ -172,21 +193,38 @@ func TestHTTPErrorPaths(t *testing.T) {
 		readAll = oldReadAll
 	})
 
-	jsonMarshal = func(v interface{}) ([]byte, error) {
+	conf := config.HTTP{URL: "://bad"}
+	client := &http.Client{}
+	gwMac := "gw"
+	jsonMarshal = func(interface{}) ([]byte, error) {
 		return nil, errors.New("marshal failed")
 	}
-	SetupHTTP(config.HTTP{URL: "://bad", Interval: time.Millisecond}, "gw")
-	time.Sleep(5 * time.Millisecond)
+	sendHTTPBatch(conf, gwMac, client, jsonMarshal, newRequest, readAll)
 
 	jsonMarshal = oldMarshal
-	newRequest = func(method, url string, body io.Reader) (*http.Request, error) {
+	newRequest = func(string, string, io.Reader) (*http.Request, error) {
 		return nil, errors.New("request failed")
 	}
-	SetupHTTP(config.HTTP{URL: "://bad", Interval: time.Millisecond}, "gw")
-	time.Sleep(5 * time.Millisecond)
+	sendHTTPBatch(conf, gwMac, client, jsonMarshal, newRequest, readAll)
 
 	newRequest = oldRequest
 	readAll = func(io.Reader) ([]byte, error) { return nil, errors.New("read failed") }
-	SetupHTTP(config.HTTP{URL: "http://127.0.0.1:1", Interval: time.Millisecond}, "gw")
-	time.Sleep(5 * time.Millisecond)
+	transport := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	sendHTTPBatch(config.HTTP{URL: "http://example.test"}, gwMac,
+		&http.Client{Transport: transport}, jsonMarshal, newRequest, readAll)
+
+	readAll = oldReadAll
+	failedTransport := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("request failed")
+	})
+	sendHTTPBatch(config.HTTP{URL: "http://example.test"}, gwMac,
+		&http.Client{Transport: failedTransport}, jsonMarshal, newRequest, readAll)
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

@@ -95,7 +95,10 @@ func TestRunSuccessAndAdvertisementBranches(t *testing.T) {
 	mqttSetupCalls, httpSetupCalls := 0, 0
 	mqttSendCalls, httpSendCalls := 0, 0
 	setupMQTT = func(config.MQTT) { mqttSetupCalls++ }
-	setupHTTP = func(config.HTTP, string) { httpSetupCalls++ }
+	setupHTTP = func(config.HTTP, string) func() {
+		httpSetupCalls++
+		return func() {}
+	}
 	sendMQTT = func(config.MQTT, ble.Advertisement, string) { mqttSendCalls++ }
 	sendHTTP = func(config.HTTP, ble.Advertisement) { httpSendCalls++ }
 	newDevice = func(string, ...ble.Option) (ble.Device, error) { return &gatewayDevice{}, nil }
