@@ -24,7 +24,7 @@ test:
 		NR == 1 { next } \
 		{ \
 			found = 1; \
-			if ($$NF == 0) { \
+			if ($$(NF - 1) > 0 && $$NF == 0) { \
 				uncovered = 1; \
 				print "Uncovered statements: " $$1 " (" $$(NF - 1) " statements)"; \
 			} \
