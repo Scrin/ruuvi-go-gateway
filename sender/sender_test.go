@@ -1,6 +1,7 @@
 package sender
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -202,28 +203,66 @@ func TestHTTPErrorPaths(t *testing.T) {
 	jsonMarshal = func(interface{}) ([]byte, error) {
 		return nil, errors.New("marshal failed")
 	}
-	sendHTTPBatch(conf, gwMac, client, jsonMarshal, newRequest, readAll)
+	sendHTTPBatch(context.Background(), conf, gwMac, client, jsonMarshal, newRequest, readAll)
 
 	jsonMarshal = oldMarshal
 	newRequest = func(string, string, io.Reader) (*http.Request, error) {
 		return nil, errors.New("request failed")
 	}
-	sendHTTPBatch(conf, gwMac, client, jsonMarshal, newRequest, readAll)
+	sendHTTPBatch(context.Background(), conf, gwMac, client, jsonMarshal, newRequest, readAll)
 
 	newRequest = oldRequest
 	readAll = func(io.Reader) ([]byte, error) { return nil, errors.New("read failed") }
 	transport := roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
-	sendHTTPBatch(config.HTTP{URL: "http://example.test"}, gwMac,
+	sendHTTPBatch(context.Background(), config.HTTP{URL: "http://example.test"}, gwMac,
 		&http.Client{Transport: transport}, jsonMarshal, newRequest, readAll)
 
 	readAll = oldReadAll
 	failedTransport := roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("request failed")
 	})
-	sendHTTPBatch(config.HTTP{URL: "http://example.test"}, gwMac,
+	sendHTTPBatch(context.Background(), config.HTTP{URL: "http://example.test"}, gwMac,
 		&http.Client{Transport: failedTransport}, jsonMarshal, newRequest, readAll)
+}
+
+func TestSendHTTPBatchCancellation(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		close(started)
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-release:
+			return nil, errors.New("released test request")
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		sendHTTPBatch(ctx, config.HTTP{URL: "http://example.test"}, "gw",
+			&http.Client{Transport: transport}, jsonMarshal, newRequest, readAll)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		close(release)
+		<-finished
+		t.Fatal("HTTP request did not start")
+	}
+
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		close(release)
+		<-finished
+		t.Fatal("HTTP request did not stop after cancellation")
+	}
 }
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)

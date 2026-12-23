@@ -70,7 +70,7 @@ func startHTTP(ctx context.Context, conf config.HTTP, gwMac string) <-chan struc
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				sendHTTPBatch(conf, gwMac, httpClient, marshal, makeRequest, readResponse)
+				sendHTTPBatch(ctx, conf, gwMac, httpClient, marshal, makeRequest, readResponse)
 			}
 		}
 	}()
@@ -78,6 +78,7 @@ func startHTTP(ctx context.Context, conf config.HTTP, gwMac string) <-chan struc
 }
 
 func sendHTTPBatch(
+	ctx context.Context,
 	conf config.HTTP,
 	gwMac string,
 	client *http.Client,
@@ -104,6 +105,7 @@ func sendHTTPBatch(
 		log.WithError(err).Error("Failed create a POST request")
 		return
 	}
+	req = req.WithContext(ctx)
 	if conf.Username != "" {
 		req.SetBasicAuth(conf.Username, conf.Password)
 	}
