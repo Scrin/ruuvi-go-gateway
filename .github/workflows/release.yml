@@ -9,6 +9,9 @@ jobs:
   docker:
     name: docker
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v2
@@ -33,6 +36,8 @@ jobs:
   binaries:
     name: binaries
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     strategy:
       max-parallel: 1
       matrix:
