@@ -48,7 +48,7 @@ func run(args []string) error {
 }
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:]); err != nil && err != flag.ErrHelp {
 		log.WithError(err).Fatal("Failed to run ruuvi-go-gateway")
 	}
 }
