@@ -35,6 +35,9 @@ type httpMessageTag struct {
 var lock sync.Mutex
 var tags map[string]httpMessageTag = make(map[string]httpMessageTag)
 var httpClient http.Client
+var jsonMarshal = json.Marshal
+var newRequest = http.NewRequest
+var readAll = io.ReadAll
 
 func SetupHTTP(conf config.HTTP, gwMac string) {
 	log.WithFields(log.Fields{
@@ -58,14 +61,16 @@ func SetupHTTP(conf config.HTTP, gwMac string) {
 				Tags:        tags,
 			}}
 			lock.Lock()
-			data, err := json.Marshal(msg)
+			data, err := jsonMarshal(msg)
 			lock.Unlock()
 			if err != nil {
 				log.WithError(err).Error("Failed to serialize data")
+				continue
 			}
-			req, err := http.NewRequest("POST", conf.URL, strings.NewReader(string(data)))
+			req, err := newRequest("POST", conf.URL, strings.NewReader(string(data)))
 			if err != nil {
 				log.WithError(err).Error("Failed create a POST request")
+				continue
 			}
 			if conf.Username != "" {
 				req.SetBasicAuth(conf.Username, conf.Password)
@@ -74,8 +79,9 @@ func SetupHTTP(conf config.HTTP, gwMac string) {
 			resp, err := httpClient.Do(req)
 			if err != nil {
 				log.WithError(err).Error("Failed POST data")
+				continue
 			}
-			io.ReadAll(resp.Body)
+			readAll(resp.Body)
 			resp.Body.Close()
 		}
 	}()

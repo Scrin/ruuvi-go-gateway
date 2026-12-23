@@ -15,4 +15,7 @@ systemd-install:
 clean:
 	rm -f ruuvi-go-gateway
 
+test:
+	go test ./... -cover
+
 all: build install systemd-install

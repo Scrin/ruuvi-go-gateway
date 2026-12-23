@@ -22,7 +22,16 @@ type mqttMessage struct {
 	Coords string        `json:"coords"`
 }
 
-var client mqtt.Client
+type mqttClient interface {
+	Connect() mqtt.Token
+	Publish(topic string, qos byte, retained bool, payload interface{}) mqtt.Token
+}
+
+var client mqttClient
+var newMQTTClient = func(opts *mqtt.ClientOptions) mqttClient {
+	return mqtt.NewClient(opts)
+}
+var mqttJSONMarshal = json.Marshal
 
 func SetupMQTT(conf config.MQTT) {
 	address := conf.BrokerAddress
@@ -66,7 +75,7 @@ func SetupMQTT(conf config.MQTT) {
 		}
 		opts.SetWill(topic, payload, 0, true)
 	}
-	client = mqtt.NewClient(opts)
+	client = newMQTTClient(opts)
 	if token := client.Connect(); token.Wait() && token.Error() != nil {
 		panic(token.Error())
 	}
@@ -96,7 +105,7 @@ func SendMQTT(conf config.MQTT, adv ble.Advertisement, gwMac string) {
 		Data:   fmt.Sprintf("0201%X%XFF%X", flags, len(data)+1, data),
 		Coords: "",
 	}
-	data, err := json.Marshal(message)
+	data, err := mqttJSONMarshal(message)
 	if err != nil {
 		log.WithError(err).Error("Failed to serialize data")
 	} else {
