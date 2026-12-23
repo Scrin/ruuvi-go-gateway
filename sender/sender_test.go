@@ -139,7 +139,10 @@ func TestSetupHTTPAndSend(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(strings.NewReader(string(body)))
-		requestReceived <- r
+		select {
+		case requestReceived <- r:
+		default:
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
