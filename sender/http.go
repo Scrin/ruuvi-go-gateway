@@ -1,6 +1,7 @@
 package sender
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -34,51 +35,88 @@ type httpMessageTag struct {
 
 var lock sync.Mutex
 var tags map[string]httpMessageTag = make(map[string]httpMessageTag)
-var httpClient http.Client
+var jsonMarshal = json.Marshal
+var newRequest = http.NewRequest
+var readAll = io.ReadAll
 
-func SetupHTTP(conf config.HTTP, gwMac string) {
+func SetupHTTP(conf config.HTTP, gwMac string) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := startHTTP(ctx, conf, gwMac)
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func startHTTP(ctx context.Context, conf config.HTTP, gwMac string) <-chan struct{} {
 	log.WithFields(log.Fields{
 		"url":      conf.URL,
 		"interval": conf.Interval,
 	}).Info("Starting HTTP")
 
-	httpClient = http.Client{
+	httpClient := &http.Client{
 		Timeout: conf.Interval,
 	}
-
+	marshal := jsonMarshal
+	makeRequest := newRequest
+	readResponse := readAll
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(conf.Interval)
+		defer ticker.Stop()
 		for {
-			<-ticker.C
-			msg := httpMessage{Data: httpMessageData{
-				Coordinates: "",
-				Timestamp:   fmt.Sprint(time.Now().Unix()),
-				Nonce:       "",
-				GwMac:       gwMac,
-				Tags:        tags,
-			}}
-			lock.Lock()
-			data, err := json.Marshal(msg)
-			lock.Unlock()
-			if err != nil {
-				log.WithError(err).Error("Failed to serialize data")
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				sendHTTPBatch(ctx, conf, gwMac, httpClient, marshal, makeRequest, readResponse)
 			}
-			req, err := http.NewRequest("POST", conf.URL, strings.NewReader(string(data)))
-			if err != nil {
-				log.WithError(err).Error("Failed create a POST request")
-			}
-			if conf.Username != "" {
-				req.SetBasicAuth(conf.Username, conf.Password)
-			}
-
-			resp, err := httpClient.Do(req)
-			if err != nil {
-				log.WithError(err).Error("Failed POST data")
-			}
-			io.ReadAll(resp.Body)
-			resp.Body.Close()
 		}
 	}()
+	return done
+}
+
+func sendHTTPBatch(
+	ctx context.Context,
+	conf config.HTTP,
+	gwMac string,
+	client *http.Client,
+	marshal func(interface{}) ([]byte, error),
+	makeRequest func(string, string, io.Reader) (*http.Request, error),
+	readResponse func(io.Reader) ([]byte, error),
+) {
+	msg := httpMessage{Data: httpMessageData{
+		Coordinates: "",
+		Timestamp:   fmt.Sprint(time.Now().Unix()),
+		Nonce:       "",
+		GwMac:       gwMac,
+		Tags:        tags,
+	}}
+	lock.Lock()
+	data, err := marshal(msg)
+	lock.Unlock()
+	if err != nil {
+		log.WithError(err).Error("Failed to serialize data")
+		return
+	}
+	req, err := makeRequest("POST", conf.URL, strings.NewReader(string(data)))
+	if err != nil {
+		log.WithError(err).Error("Failed create a POST request")
+		return
+	}
+	req = req.WithContext(ctx)
+	if conf.Username != "" {
+		req.SetBasicAuth(conf.Username, conf.Password)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		log.WithError(err).Error("Failed POST data")
+		return
+	}
+	readResponse(resp.Body)
+	resp.Body.Close()
 }
 
 func SendHTTP(conf config.HTTP, adv ble.Advertisement) {

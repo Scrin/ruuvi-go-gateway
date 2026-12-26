@@ -5,10 +5,31 @@ on:
     types:
       - created
 
+permissions:
+  contents: write
+  packages: write
+
 jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v2
+      - name: Set up Go
+        uses: actions/setup-go@v2
+        with:
+          go-version: '1.25.0'
+      - name: Test
+        run: make test
+
   docker:
     name: docker
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v2
@@ -32,7 +53,10 @@ jobs:
           tags: ghcr.io/scrin/ruuvi-go-gateway:${{ github.event.release.tag_name }}
   binaries:
     name: binaries
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     strategy:
       max-parallel: 1
       matrix:
@@ -46,7 +70,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goos: linux
           goarch: ${{ matrix.goarch }}
-          goversion: 1.17
+          goversion: 1.25.0
           ldflags: "-X github.com/Scrin/ruuvi-go-gateway/common/version.Version=${{ github.event.release.tag_name }}"
           project_path: ./cmd/ruuvi-go-gateway
           binary_name: ruuvi-go-gateway

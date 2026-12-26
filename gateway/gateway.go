@@ -13,7 +13,15 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-func Run(config config.Config) {
+var setupMQTT = sender.SetupMQTT
+var setupHTTP = sender.SetupHTTP
+var sendMQTT = sender.SendMQTT
+var sendHTTP = sender.SendHTTP
+var newDevice = dev.NewDevice
+var setDefaultDevice = ble.SetDefaultDevice
+var scan = ble.Scan
+
+func Run(config config.Config) error {
 	gwMac := config.GwMac
 	if gwMac == "" {
 		gwMac = "00:00:00:00:00:00"
@@ -21,30 +29,32 @@ func Run(config config.Config) {
 	useMQTT := false
 	useHTTP := false
 	if config.MQTT != nil && (config.MQTT.Enabled == nil || *config.MQTT.Enabled) {
-		sender.SetupMQTT(*config.MQTT)
+		setupMQTT(*config.MQTT)
 		useMQTT = true
 	}
 	if config.HTTP != nil && (config.HTTP.Enabled == nil || *config.HTTP.Enabled) {
-		sender.SetupHTTP(*config.HTTP, gwMac)
+		stopHTTP := setupHTTP(*config.HTTP, gwMac)
+		defer stopHTTP()
 		useHTTP = true
 	}
 	if !useMQTT && !useHTTP {
-		log.Fatal("Neither MQTT nor HTTP is configured, check the config")
+		return fmt.Errorf("neither MQTT nor HTTP is configured, check the config")
 	}
 
-	device, err := dev.NewDevice("default",
+	device, err := newDevice("default",
 		ble.OptDeviceID(config.HciIndex),
 		ble.OptScanParams(cmd.LESetScanParameters{
-			LEScanType: 0, // passive scan
+			LEScanType:     0, // passive scan
 			LEScanInterval: 0x10,
-			LEScanWindow: 0x10,
+			LEScanWindow:   0x10,
 		}))
 	if err != nil {
 		log.WithError(err).WithFields(log.Fields{
 			"hci_index": config.HciIndex,
-		}).Fatal("Can't setup bluetooth device")
+		}).Error("Can't setup bluetooth device")
+		return fmt.Errorf("can't setup bluetooth device: %w", err)
 	}
-	ble.SetDefaultDevice(device)
+	setDefaultDevice(device)
 	advHandler := func(adv ble.Advertisement) {
 		data := adv.ManufacturerData()
 		if len(data) > 2 {
@@ -57,17 +67,19 @@ func Run(config config.Config) {
 			}).Trace("Received data from BLE adapter")
 			if config.AllAdvertisements || isRuuvi {
 				if useMQTT {
-					sender.SendMQTT(*config.MQTT, adv, gwMac)
+					sendMQTT(*config.MQTT, adv, gwMac)
 				}
 				if useHTTP {
-					sender.SendHTTP(*config.HTTP, adv)
+					sendHTTP(*config.HTTP, adv)
 				}
 			}
 		}
 	}
 
-	err = ble.Scan(context.Background(), true, advHandler, nil)
+	err = scan(context.Background(), true, advHandler, nil)
 	if err != nil {
 		log.WithError(err).Error("Failed to scan")
+		return err
 	}
+	return nil
 }
